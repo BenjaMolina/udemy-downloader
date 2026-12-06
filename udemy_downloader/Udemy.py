@@ -50,6 +50,7 @@ from udemy_downloader.utils import (
     check_for_ffmpeg,
     deEmojify,
     download_aria,
+    emit_progress,
     log_subprocess_output,
     extract_role_play,
     parse_chapter_filter,
@@ -1606,6 +1607,7 @@ class Udemy:
         temp_output_path = chapter_dir / (lecture_id + ".mp4")
 
         self.logger.info("> Downloading Lecture Tracks...")
+        emit_progress("download", 5)
         args = [
             "yt-dlp",
             "--enable-file-urls",
@@ -1639,6 +1641,7 @@ class Udemy:
             os.chdir(self.home_dir)
             return False
 
+        emit_progress("download", 55)
         pssh = extract_pssh(video_filepath_enc)
         if pssh is None or not pssh.key_ids:
             self.logger.error("No Widevine PSSH found in the video track, skipping!")
@@ -1648,6 +1651,7 @@ class Udemy:
 
         self.logger.debug(f"KID is: {kid.hex}")
         self.logger.debug(f"PSSH is: {pssh}")
+        emit_progress("license", 65)
 
         key = None
 
@@ -1715,6 +1719,7 @@ class Udemy:
         # silent lectures only have a video format (#303), otherwise the format id is "<video>,<audio>"
         has_audio = "," in format_id
 
+        emit_progress("mux", 80)
         try:
             if has_audio:
                 # some audio tracks have an empty saiz box that ffmpeg refuses to open (#307, #314)
@@ -1731,8 +1736,10 @@ class Udemy:
                 temp_output_path,
                 key,
             )
+            emit_progress("mux", 95)
             self.logger.debug("> Merging complete, renaming final file...")
             temp_output_path.rename(output_path)
+            emit_progress("done", 100)
             self.logger.debug("> Cleaning up temporary files...")
             os.remove(video_filepath_enc)
             if has_audio:

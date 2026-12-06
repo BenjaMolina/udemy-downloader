@@ -243,6 +243,20 @@ def log_subprocess_output(prefix: str, pipe: IO[bytes]):
         pipe.flush()
 
 
+def emit_progress(phase: str, percent: int):
+    """Emit a machine-readable progress line for the Electron sidecar.
+
+    The sidecar parses lines containing ``PROGRESS:`` followed by a JSON object
+    ({"phase": str, "percent": int}). Printed directly to stdout and flushed so
+    it is visible immediately even when the engine runs inside Docker.
+    """
+    try:
+        payload = json.dumps({"phase": str(phase), "percent": int(percent)})
+    except (TypeError, ValueError):
+        return
+    print(f"PROGRESS:{payload}", flush=True)
+
+
 def check_for_aria():
     try:
         subprocess.Popen(
