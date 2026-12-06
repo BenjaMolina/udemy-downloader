@@ -107,6 +107,8 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        lecture_id: Union[int, None] = None,
+        filename_override: Union[str, None] = None,
     ):
         self.chapter_filter = None
         self.keys: dict[str, str] = {}
@@ -165,6 +167,19 @@ class Udemy:
         self.out = out
         self.use_continuous_lecture_numbers = use_continuous_lecture_numbers
         self.device = None
+
+        # used by the desktop sidecar integration to process a single lecture
+        self.lecture_id_filter = lecture_id
+        self.filename_override = filename_override
+        if filename_override and (
+            os.sep in filename_override
+            or (os.altsep is not None and os.altsep in filename_override)
+            or filename_override in (".", "..")
+        ):
+            self.logger.error(
+                "Invalid --filename: it must be a plain file name, not a path"
+            )
+            sys.exit(1)
 
         # Process the chapter filter
         if chapter_filter_raw:
@@ -1120,6 +1135,12 @@ class Udemy:
             )
 
             for lecture in chapter.get("lectures"):
+                if (
+                    self.lecture_id_filter is not None
+                    and lecture.get("id") != self.lecture_id_filter
+                ):
+                    continue
+
                 clazz = lecture.get("_class")
 
                 if clazz in ("quiz", "practice", "role-play"):
@@ -1162,6 +1183,11 @@ class Udemy:
                     extension = lecture_extension
                 lecture_file_name = sanitize_filename(lecture_title + "." + extension)
                 lecture_file_name = deEmojify(lecture_file_name)
+                if self.filename_override and (
+                    self.lecture_id_filter is None
+                    or lecture.get("id") == self.lecture_id_filter
+                ):
+                    lecture_file_name = self.filename_override
                 lecture_path = chapter_dir / lecture_file_name
 
                 if not self.skip_lectures:
@@ -1512,8 +1538,8 @@ class Udemy:
                         url = source.get("download_url")
                         source_type = source.get("type")
                         if source_type == "hls":
-                            temp_filepath = str(lecture_path).replace(
-                                ".mp4", ".%(ext)s"
+                            temp_filepath = (
+                                os.path.splitext(str(lecture_path))[0] + ".%(ext)s"
                             )
                             cmd = [
                                 "yt-dlp",

@@ -1,4 +1,5 @@
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -205,9 +206,29 @@ def main():
         type=chapter_filter,
         help="Download specific chapters. Use comma separated values and ranges (e.g., '1,3-5,7,9-11').",
     )
+    parser.add_argument(
+        "--lecture-id",
+        dest="lecture_id",
+        type=int,
+        default=None,
+        help="Only process the lecture with this id (used by the desktop sidecar integration).",
+    )
+    parser.add_argument(
+        "--filename",
+        dest="filename_override",
+        type=str,
+        default=None,
+        help="Override the output file name for the processed lecture (a plain file name, not a path).",
+    )
     parser.add_argument("--device", "-d", dest="device", type=str, help="Name of WVD file to use")
 
     args = parser.parse_args()
+
+    # The desktop sidecar passes the token through the environment (not argv) so
+    # it never shows up in the process list. Fall back to it when no auth flag
+    # was provided.
+    if not args.bearer_token and not args.browser:
+        args.bearer_token = os.environ.get("UDEMY_TOKEN")
 
     # the encoders accept different preset names
     valid_presets = NVENC_PRESETS if args.use_nvenc else X265_PRESETS
