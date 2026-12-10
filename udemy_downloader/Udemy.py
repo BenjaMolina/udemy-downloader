@@ -41,9 +41,10 @@ from udemy_downloader.constants import (
     PRACTICE_VIDEO_ASSET_URL,
     QUIZ_URL,
     ROLE_PLAY_URL,
+    SINGLE_LECTURE_URL,
     SUBSCRIPTION_COURSES_URL,
 )
-from udemy_downloader.Session import Session
+from udemy_downloader.Session import HttpStatusError, Session
 from udemy_downloader.UdemyAuth import UdemyAuth
 from udemy_downloader.utils import (
     check_for_aria,
@@ -78,6 +79,34 @@ HEIGHT_TO_WIDTH = {
 }
 
 
+def build_drm_quality_candidates(
+    video_sources: list[dict], target_quality: Union[int, None]
+) -> list[dict]:
+    """Order DRM video sources starting at the chosen quality, followed by lower fallbacks."""
+    if not video_sources:
+        return []
+
+    def _height(source: dict) -> int:
+        try:
+            return int(source.get("height") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    ordered_desc = sorted(video_sources, key=_height, reverse=True)
+    if isinstance(target_quality, int):
+        # Prefer the closer height; on a tie, prefer the lower resolution.
+        initial = min(
+            ordered_desc,
+            key=lambda s: (abs(_height(s) - target_quality), _height(s)),
+        )
+    else:
+        initial = ordered_desc[0]
+
+    initial_height = _height(initial)
+    fallbacks = [s for s in ordered_desc if s is not initial and _height(s) < initial_height]
+    return [initial, *fallbacks]
+
+
 class Udemy:
     def __init__(
         self,
@@ -108,6 +137,7 @@ class Udemy:
         chapter_filter_raw: Union[str, None] = None,
         device: Union[str, None] = None,
         assume_yes: bool = False,
+        course_id: Union[int, None] = None,
         lecture_id: Union[int, None] = None,
         filename_override: Union[str, None] = None,
     ):
@@ -170,6 +200,7 @@ class Udemy:
         self.device = None
 
         # used by the desktop sidecar integration to process a single lecture
+        self.course_id_override = course_id
         self.lecture_id_filter = lecture_id
         self.filename_override = filename_override
         if filename_override and (
@@ -303,6 +334,19 @@ class Udemy:
     def get_course_info(self):
         self.logger.info("> Fetching course information, this may take a minute...")
         if not self.load_from_file:
+            if self.course_id_override is not None:
+                extracted = self.extract_course_name(self.course_url)
+                portal_name = extracted[0] if extracted else "www"
+                course_slug = extracted[1] if extracted else str(self.course_id_override)
+                self.course_id = self.course_id_override
+                self.portal_name = portal_name
+                self.course_slug = course_slug
+                self.course_title = sanitize_filename(course_slug or str(self.course_id_override))
+                self.logger.info(
+                    f"> Using supplied course id {self.course_id} (skipping course list lookup)"
+                )
+                return
+
             course_id, portal_name, course_info = self.extract_course_info(
                 self.course_url
             )
@@ -313,15 +357,47 @@ class Udemy:
                 self.course_slug = course_info.get("published_title")
                 self.logger.info(f"> Successfully fetched course '{self.course_title}'")
 
+    def _fetch_single_lecture_content(self):
+        url = SINGLE_LECTURE_URL.format(
+            portal_name=self.portal_name,
+            course_id=self.course_id,
+            lecture_id=self.lecture_id_filter,
+        )
+        try:
+            r = self.session._get(url)
+            if not r.ok:
+                return None
+            data = r.json()
+        except Exception as e:
+            self.logger.warning(f"Direct single-lecture fetch failed ({e}); falling back to full curriculum.")
+            return None
+
+        if not isinstance(data, dict) or not data.get("id") or not data.get("asset"):
+            return None
+
+        data.setdefault("_class", "lecture")
+        data.setdefault("object_index", 1)
+        data.setdefault("title", f"Lecture {self.lecture_id_filter}")
+        return {"results": [data], "portal_name": self.portal_name}
+
     def get_course_content(self):
         self.logger.info("> Fetching course content, this may take a minute...")
         if self.load_from_file:
             self.load_content_file()
         else:
-            self.course_data = self.extract_course_content(
-                self.portal_name, self.course_id, self.course_url
-            )
-            self.course_data["portal_name"] = self.portal_name
+            single = None
+            if self.lecture_id_filter is not None and self.course_id:
+                single = self._fetch_single_lecture_content()
+            if single is not None:
+                self.course_data = single
+                self.logger.info(
+                    f"> Fetched single lecture {self.lecture_id_filter} directly (skipping full curriculum)"
+                )
+            else:
+                self.course_data = self.extract_course_content(
+                    self.portal_name, self.course_id, self.course_url
+                )
+                self.course_data["portal_name"] = self.portal_name
 
         chapter_count = len(
             [x for x in self.course_data["results"] if x["_class"] == "chapter"]
@@ -1492,24 +1568,52 @@ class Udemy:
         lecture_sources = lecture.get("video_sources")
 
         if is_encrypted:
-            if len(lecture_sources) > 0:
-                source = lecture_sources[-1]  # last index is the best quality
-                if isinstance(self.quality, int):
-                    source = min(
-                        lecture_sources,
-                        key=lambda x: abs(int(x.get("height")) - self.quality),
-                    )
-                self.logger.info(
-                    f"      > Lecture '{lecture_title}' has DRM, attempting to download. Selected quality: {source.get('height')}"
-                )
-                return self.handle_segments(
-                    source.get("download_url"),
-                    source.get("format_id"),
-                    str(lecture_id),
-                    lecture_title,
-                    lecture_path,
-                    chapter_dir,
-                )
+            candidates = build_drm_quality_candidates(lecture_sources, self.quality)
+            if len(candidates) > 0:
+                manifest_urls = {
+                    s.get("download_url")
+                    for s in candidates
+                    if isinstance(s.get("download_url"), str)
+                    and s.get("download_url").startswith("file://")
+                }
+                try:
+                    for idx, source in enumerate(candidates):
+                        height = source.get("height")
+                        self.logger.info(
+                            f"      > Lecture '{lecture_title}' has DRM, attempting to download. Selected quality: {height}"
+                        )
+                        result = self.handle_segments(
+                            source.get("download_url"),
+                            source.get("format_id"),
+                            str(lecture_id),
+                            lecture_title,
+                            lecture_path,
+                            chapter_dir,
+                            cleanup_manifest=False,
+                        )
+                        if result is True:
+                            return True
+                        if result == "license_403" and idx + 1 < len(candidates):
+                            next_height = candidates[idx + 1].get("height")
+                            self.logger.warning(
+                                f"      > Widevine license returned 403 for {height}p; retrying with {next_height}p..."
+                            )
+                            for suffix in (".encrypted.mp4", ".encrypted.m4a"):
+                                remnant = chapter_dir / f"{lecture_id}{suffix}"
+                                if remnant.exists():
+                                    try:
+                                        remnant.unlink()
+                                    except OSError:
+                                        pass
+                            continue
+                        return False
+                    return False
+                finally:
+                    for manifest_url in manifest_urls:
+                        try:
+                            os.unlink(manifest_url[7:])
+                        except OSError:
+                            pass
             else:
                 self.logger.info(
                     f"      > Lecture '{lecture_title}' is missing media links"
@@ -1599,6 +1703,7 @@ class Udemy:
         video_title: str,
         output_path: Path,
         chapter_dir: Path,
+        cleanup_manifest: bool = True,
     ):
         os.chdir(chapter_dir)
 
@@ -1691,6 +1796,7 @@ class Udemy:
                 portal_name=self.portal_name, auth_token=media_license_token
             )
             session_id = self.cdm.open()
+            license_forbidden = False
             try:
                 challenge = self.cdm.get_license_challenge(
                     session_id, pssh, "STREAMING", False
@@ -1701,6 +1807,9 @@ class Udemy:
                 keys = self.cdm.get_keys(session_id, "CONTENT")
                 # find key that matches kid
                 key = next((k.key.hex() for k in keys if k.kid == kid), None)
+            except HttpStatusError as e:
+                license_forbidden = e.status_code == 403
+                self.logger.error(f"Failed to get license: {e}")
             except Exception as e:
                 self.logger.error(f"Failed to get license: {e}")
             finally:
@@ -1709,7 +1818,7 @@ class Udemy:
             if not key:
                 self.logger.error("Failed to get decryption key, skipping!")
                 os.chdir(self.home_dir)
-                return False
+                return "license_403" if license_forbidden else False
 
             self.keys[kid.hex.replace("-", "")] = key
             self.save_keys()
@@ -1751,7 +1860,7 @@ class Udemy:
         finally:
             os.chdir(self.home_dir)
             # if the url is a file url, we need to remove the file after we're done with it
-            if url.startswith("file://"):
+            if cleanup_manifest and url.startswith("file://"):
                 try:
                     os.unlink(url[7:])
                 except:

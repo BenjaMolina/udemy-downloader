@@ -9,6 +9,16 @@ from udemy_downloader.constants import HEADERS, LOGGER_NAME, VISIT_URL
 logger = logging.getLogger(LOGGER_NAME)
 
 
+class HttpStatusError(Exception):
+    """HTTP error carrying status code, reason, and response body."""
+
+    def __init__(self, status_code: int, reason: str, body: str = ""):
+        self.status_code = status_code
+        self.reason = reason
+        self.body = body
+        super().__init__(f"{status_code} {reason}".strip())
+
+
 class Session(object):
     def __init__(self, headers=None):
         # impersonate a real browser's TLS fingerprint to get past Cloudflare
@@ -58,8 +68,11 @@ class Session(object):
     def _post(self, url, data, redirect=True):
         r = self._session.post(url, data=data, allow_redirects=redirect, timeout=120)
         if not r.ok:
+            body_preview = (r.text or "").strip().replace("\r", " ").replace("\n", " ")[:300]
+            if body_preview:
+                logger.error(f"POST {r.status_code} {r.reason} response body: {body_preview}")
             logger.debug(f"Response body: {r.text}")
-            raise Exception(f"{r.status_code} {r.reason}")
+            raise HttpStatusError(r.status_code, r.reason or "", r.text or "")
         return r
 
     def set_cookiejar(self, cookiejar: CookieJar):

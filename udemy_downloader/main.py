@@ -207,6 +207,13 @@ def main():
         help="Download specific chapters. Use comma separated values and ranges (e.g., '1,3-5,7,9-11').",
     )
     parser.add_argument(
+        "--course-id",
+        dest="course_id",
+        type=int,
+        default=None,
+        help="Numeric Udemy course id to skip subscribed-course discovery (used by the desktop sidecar).",
+    )
+    parser.add_argument(
         "--lecture-id",
         dest="lecture_id",
         type=int,
