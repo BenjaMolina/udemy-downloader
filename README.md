@@ -226,6 +226,17 @@ options:
 -   Download specific chapters with captions:
     -   `python -m udemy_downloader <Course URL> --chapter "1,3" --download-captions`
 
+# Sidecar packaging (Udeler-Reborn)
+
+This repository also builds the standalone DRM engine bundled by Udeler-Reborn. To package it:
+
+1. Download the external binaries (git-ignored): `powershell -ExecutionPolicy Bypass -File scripts\fetch-sidecar-bin.ps1`
+    - Fetches `ffmpeg`, `ffprobe`, `aria2c` and `yt-dlp` into `sidecar-bin/` (pinned versions + SHA256 check).
+2. Build the engine executable: `.\build_sidecar.ps1`
+    - Output: `dist\drm_sidecar\drm_sidecar.exe` (+ `_internal\`).
+
+The app repo reads `dist\drm_sidecar` and `sidecar-bin` through its `prepare-sidecar` script. See the full runbook in `Udeler-Reborn/PACKAGING.md`.
+
 # Support
 
 if you want help using the program, join my [Discord](https://discord.gg/tMzrSxQ) server or use [GitHub Issues](https://github.com/Puyodead1/udemy-downloader/issues)

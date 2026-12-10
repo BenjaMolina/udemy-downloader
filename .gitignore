@@ -135,3 +135,4 @@ output/
 *.wvd
 downloads/
 logs/
+sidecar-bin/
