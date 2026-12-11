@@ -1,5 +1,9 @@
 # Udemy Downloader with DRM support
 
+> [!IMPORTANT]
+> This repository is the DRM engine bundled by **[Udeler-Reborn](https://github.com/BenjaMolina/Udeler-Reborn)** (Electron app).
+> Running the desktop app with the sidecar also needs that repo — see its `PACKAGING.md`.
+
 [![forthebadge](https://forthebadge.com/images/badges/built-with-love.svg)](https://forthebadge.com)
 [![forthebadge](https://forthebadge.com/images/badges/designed-in-ms-paint.svg)](https://forthebadge.com)
 [![forthebadge](https://forthebadge.com/images/badges/made-with-python.svg)](https://forthebadge.com)
@@ -235,7 +239,7 @@ This repository also builds the standalone DRM engine bundled by Udeler-Reborn. 
 2. Build the engine executable: `.\build_sidecar.ps1`
     - Output: `dist\drm_sidecar\drm_sidecar.exe` (+ `_internal\`).
 
-The app repo reads `dist\drm_sidecar` and `sidecar-bin` through its `prepare-sidecar` script. See the full runbook in `Udeler-Reborn/PACKAGING.md`.
+The app repo reads `dist\drm_sidecar` and `sidecar-bin` through its `prepare-sidecar` script. See the full runbook (`PACKAGING.md`) in the **[Udeler-Reborn](https://github.com/BenjaMolina/Udeler-Reborn)** repository.
 
 # Support
 
